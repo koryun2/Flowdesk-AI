@@ -1,5 +1,6 @@
 import logging
 import time
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException
@@ -71,6 +72,7 @@ async def readiness_check() -> dict[str, str]:
 
 class EmbeddingRequest(BaseModel):
     texts: list[str] = Field(min_length=1, max_length=64)
+    task: Literal["document", "query"] = "document"
 
 
 class EmbeddingResponse(BaseModel):
@@ -109,7 +111,7 @@ def create_embeddings(payload: EmbeddingRequest) -> EmbeddingResponse:
     if any(not text for text in texts) or any(len(text) > 8000 for text in texts):
         raise HTTPException(status_code=422, detail="Each text must contain between 1 and 8000 characters.")
     try:
-        vectors, model_name = embed_texts(texts, get_settings())
+        vectors, model_name = embed_texts(texts, get_settings(), payload.task)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return EmbeddingResponse(

@@ -1,4 +1,6 @@
 import base64
+import hashlib
+import math
 import tempfile
 from unittest.mock import patch
 from urllib.error import URLError
@@ -11,7 +13,21 @@ from rest_framework.test import APITestCase
 
 from core.testing import workspace
 from knowledge.client import KnowledgeAIError
+from knowledge.local_ai import tokenize
 from organizations.models import Membership
+
+
+def fake_embeddings(texts, task="document"):
+    """Stand-in for the AI service: deterministic 128-d unit vectors, no network."""
+    vectors = []
+    for text in texts:
+        vector = [0.0] * 128
+        for token in tokenize(text):
+            digest = hashlib.sha256(token.encode()).digest()
+            vector[int.from_bytes(digest[:2], "big") % 128] += 1.0 if digest[2] % 2 == 0 else -1.0
+        norm = math.sqrt(sum(value * value for value in vector)) or 1.0
+        vectors.append([value / norm for value in vector])
+    return vectors, "gemini-embedding-001"
 
 
 def _file_bytes(response) -> bytes:
@@ -41,7 +57,7 @@ class KnowledgeApiTests(APITestCase):
         self.client, self.user, self.organization = workspace()
         self.embeddings = patch(
             "knowledge.services.request_embeddings",
-            side_effect=KnowledgeAIError("AI service is unavailable."),
+            side_effect=fake_embeddings,
         )
         self.answers = patch(
             "knowledge.services.request_answer",
@@ -447,6 +463,56 @@ class KnowledgeApiTests(APITestCase):
         self.assertEqual(detail_model, "ready")
         self.assertEqual(chunk.embedding_model, "text-embedding-3-small")
         self.assertEqual(chunk.embedding[0], 1.0)
+
+    def test_indexing_fails_clearly_when_embeddings_are_unavailable(self):
+        with patch(
+            "knowledge.services.request_embeddings",
+            side_effect=KnowledgeAIError("AI service returned 502: Embeddings need GEMINI_API_KEY."),
+        ):
+            created = self.client.post(
+                reverse("document-list"),
+                {"title": "Export limits", "source_type": "text", "content": EXPORT_GUIDE},
+                format="json",
+            )
+        from knowledge.models import KnowledgeChunk
+
+        self.assertEqual(created.data["status"], "failed")
+        self.assertIn("GEMINI_API_KEY", created.data["error_message"])
+        self.assertFalse(KnowledgeChunk.objects.exists())
+
+    def test_questions_ask_gemini_for_a_query_embedding(self):
+        self.client.post(
+            reverse("document-list"),
+            {"title": "Export limits", "source_type": "text", "content": EXPORT_GUIDE},
+            format="json",
+        )
+        with patch("knowledge.services.request_embeddings", side_effect=fake_embeddings) as call:
+            self.client.post(
+                reverse("document-ask"),
+                {"question": "How do exports work?"},
+                format="json",
+            )
+        call.assert_called_once_with(["How do exports work?"], "query")
+
+    def test_asking_fails_when_the_question_cannot_be_embedded(self):
+        self.client.post(
+            reverse("document-list"),
+            {"title": "Export limits", "source_type": "text", "content": EXPORT_GUIDE},
+            format="json",
+        )
+        with patch(
+            "knowledge.services.request_embeddings",
+            side_effect=KnowledgeAIError("AI service is unavailable."),
+        ):
+            answer = self.client.post(
+                reverse("document-ask"),
+                {"question": "How should customers export datasets over 50,000 rows?"},
+                format="json",
+            )
+
+        self.assertEqual(answer.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertIn("embedding service", answer.data["detail"])
+        self.assertNotIn("sources", answer.data)
 
     def test_url_import_reads_public_html(self):
         class Response:
@@ -952,7 +1018,7 @@ class RedisQueueTests(APITestCase):
         self.client, self.user, self.organization = workspace()
         self.embeddings = patch(
             "knowledge.services.request_embeddings",
-            side_effect=KnowledgeAIError("AI service is unavailable."),
+            side_effect=fake_embeddings,
         )
         self.embeddings.start()
         self.addCleanup(self.embeddings.stop)

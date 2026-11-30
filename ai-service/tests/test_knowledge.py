@@ -4,7 +4,7 @@ from unittest.mock import patch
 from urllib.error import URLError
 
 from app.config import Settings
-from app.knowledge import INSUFFICIENT_ANSWER, answer_from_sources, answer_question, embed_text, embed_texts
+from app.knowledge import INSUFFICIENT_ANSWER, answer_from_sources, answer_question, embed_texts
 
 EXPORT_SOURCE = {
     "title": "Export limits",
@@ -41,15 +41,12 @@ CHECKLIST = """*   User question: "How should a customer export a dataset?"
 
 
 class KnowledgeServiceTests(unittest.TestCase):
-    def test_local_embeddings_are_normalized(self):
-        vector = embed_text("Customers should export datasets above 50,000 rows")
-        self.assertEqual(len(vector), 128)
-        norm = sum(value * value for value in vector) ** 0.5
-        self.assertAlmostEqual(norm, 1, places=2)
-        self.assertEqual(
-            embed_texts(["export dataset"], Settings(_env_file=None, gemini_api_key=None))[1],
-            "flowdesk-local-embed",
-        )
+    def test_embeddings_need_a_gemini_key(self):
+        with patch("app.gemini.request.urlopen") as call:
+            with self.assertRaises(RuntimeError) as raised:
+                embed_texts(["export dataset"], Settings(_env_file=None, gemini_api_key=None))
+        call.assert_not_called()
+        self.assertIn("GEMINI_API_KEY", str(raised.exception))
 
     def test_answer_uses_the_matching_source_sentence(self):
         answer = answer_from_sources(
@@ -67,20 +64,37 @@ class KnowledgeServiceTests(unittest.TestCase):
         )
         self.assertIn("24 hours", answer)
 
-    def test_gemini_embedding_shape_is_checked(self):
+    def test_gemini_embeddings_are_requested_and_normalized(self):
         payload = {"embeddings": [{"values": [0.1] * 128}]}
         response = _body(payload)
-        with patch("app.gemini.request.urlopen", return_value=response):
-            vectors, model = embed_texts(
-                ["export"],
-                Settings(
-                    _env_file=None,
-                    gemini_api_key="test-key",
-                    gemini_embedding_model="gemini-embedding-001",
-                ),
-            )
+        settings = Settings(
+            _env_file=None,
+            gemini_api_key="test-key",
+            gemini_embedding_model="gemini-embedding-001",
+        )
+        with patch("app.gemini.request.urlopen", return_value=response) as call:
+            vectors, model = embed_texts(["export"], settings, "query")
+        sent = json.loads(call.call_args.args[0].data.decode())["requests"][0]
         self.assertEqual(model, "gemini-embedding-001")
+        self.assertEqual(sent["model"], "models/gemini-embedding-001")
+        self.assertEqual(sent["taskType"], "RETRIEVAL_QUERY")
+        self.assertEqual(sent["outputDimensionality"], 128)
         self.assertEqual(len(vectors[0]), 128)
+        self.assertAlmostEqual(sum(value * value for value in vectors[0]), 1, places=3)
+
+    def test_documents_are_embedded_for_retrieval(self):
+        response = _body({"embeddings": [{"values": [0.2] * 128}]})
+        settings = Settings(_env_file=None, gemini_api_key="test-key")
+        with patch("app.gemini.request.urlopen", return_value=response) as call:
+            embed_texts(["export"], settings)
+        sent = json.loads(call.call_args.args[0].data.decode())["requests"][0]
+        self.assertEqual(sent["taskType"], "RETRIEVAL_DOCUMENT")
+
+    def test_wrong_embedding_shape_is_rejected(self):
+        response = _body({"embeddings": [{"values": [0.1] * 64}]})
+        with patch("app.gemini.request.urlopen", return_value=response):
+            with self.assertRaises(RuntimeError):
+                embed_texts(["export"], Settings(_env_file=None, gemini_api_key="test-key"))
 
     def test_gemini_answer_is_only_the_final_sentence(self):
         captured = {}

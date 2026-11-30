@@ -20,7 +20,7 @@ FastAPI returns structured results. Django stores them.
 - Knowledge retrieval chunks a document, stores embeddings, and answers from the retrieved chunks with sources.
 - The agent planner chooses one of six tools. Django runs reads immediately and holds writes until the same user approves them.
 
-Without `GEMINI_API_KEY`, those three paths use the local models `flowdesk-local`, `flowdesk-local-embed`, and `flowdesk-local-agent`. With a key, they use Gemini.
+Without `GEMINI_API_KEY`, ticket analysis and the agent use the local models `flowdesk-local` and `flowdesk-local-agent`. Embeddings have no local model: they use `gemini-embedding-001` and fail without a key. With a key, all three paths use Gemini.
 
 ## Run
 

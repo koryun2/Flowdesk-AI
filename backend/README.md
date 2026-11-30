@@ -25,7 +25,7 @@ User ──< Membership >── Organization
 - Activity logs are read-only in Django admin.
 
 Knowledge documents are split into chunks. Each chunk stores a 128-dimension
-embedding. PostgreSQL also keeps that vector in a pgvector column so retrieval
+embedding from `gemini-embedding-001`. PostgreSQL also keeps that vector in a pgvector column so retrieval
 can use cosine distance. SQLite tests rank the same embeddings in process.
 
 ## Authentication

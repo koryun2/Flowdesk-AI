@@ -1,5 +1,8 @@
+import time
 from datetime import timedelta
+from urllib import error, request
 
+from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
@@ -8,6 +11,7 @@ from ai_ops.models import AIAnalysis
 from audit.models import ActivityLog
 from customers.models import Customer
 from organizations.models import Membership, Organization
+from knowledge.models import KnowledgeDocument
 from knowledge.services import index_document, prepare_document
 from tickets.models import Comment, Tag, Ticket, TicketTag
 
@@ -41,9 +45,38 @@ class Command(BaseCommand):
         }
         if not organization.customers.exists():
             seed_workspace(organization, owner, teammates)
-        if not organization.knowledge_documents.exists():
-            seed_knowledge(organization, owner, teammates)
+        needs_index = not organization.knowledge_documents.exists() or organization.knowledge_documents.filter(
+            status=KnowledgeDocument.Status.FAILED
+        ).exists()
+        if needs_index and not wait_for_ai_service():
+            self.stdout.write(
+                self.style.WARNING(
+                    "The AI service did not answer. Knowledge sources need its embeddings, so they "
+                    "stay unindexed until you run seed_demo again."
+                )
+            )
+            needs_index = False
+        if needs_index:
+            if not organization.knowledge_documents.exists():
+                seed_knowledge(organization, owner, teammates)
+            else:
+                for document in organization.knowledge_documents.filter(
+                    status=KnowledgeDocument.Status.FAILED
+                ):
+                    index_document(document)
         self.stdout.write(self.style.SUCCESS(f"Demo account ready: {DEMO_EMAIL}"))
+
+
+def wait_for_ai_service(attempts: int = 30, delay: float = 2.0) -> bool:
+    url = f"{settings.AI_SERVICE_URL.rstrip('/')}/ready"
+    for attempt in range(attempts):
+        try:
+            with request.urlopen(url, timeout=3):
+                return True
+        except (error.URLError, TimeoutError, OSError):
+            if attempt < attempts - 1:
+                time.sleep(delay)
+    return False
 
 
 def seed_knowledge(organization, owner, teammates):
@@ -120,7 +153,7 @@ def seed_knowledge(organization, owner, teammates):
             file_name=file_name,
             created_by=author,
         )
-        index_document(document, remote=False)
+        index_document(document)
 
 
 def ensure_user(email, first_name, last_name, password=None):

@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 from django.db import transaction
 from django.utils.text import slugify
 from rest_framework import serializers
+from rest_framework.exceptions import APIException
 
 from core.files import MAX_UPLOAD_BYTES, image_mime, read_limited, safe_name, store_bytes
 
@@ -22,12 +23,10 @@ from .local_ai import (
     EMBEDDING_DIMENSIONS,
     INSUFFICIENT_ANSWER,
     LOCAL_ANSWER_MODEL,
-    LOCAL_EMBEDDING_MODEL,
     SECTION_BOOST,
     answer_from_sources,
     chunk_document,
     detect_sections,
-    embed_text,
     hybrid_score,
     is_complex_question,
     leaks_draft,
@@ -50,7 +49,13 @@ TEXT_EXTENSIONS = {".txt", ".md", ".markdown", ".csv", ".json"}
 HTML_EXTENSIONS = {".html", ".htm"}
 
 
-def index_document(document: KnowledgeDocument, *, remote: bool = True) -> KnowledgeDocument:
+class SearchUnavailable(APIException):
+    status_code = 503
+    default_detail = "Knowledge search is unavailable because the embedding service did not respond."
+    default_code = "search_unavailable"
+
+
+def index_document(document: KnowledgeDocument) -> KnowledgeDocument:
     document.status = KnowledgeDocument.Status.PROCESSING
     document.error_message = ""
     document.save(update_fields=["status", "error_message", "updated_at"])
@@ -59,7 +64,7 @@ def index_document(document: KnowledgeDocument, *, remote: bool = True) -> Knowl
         pieces = chunk_document(corpus)[:MAX_CHUNKS]
         if not pieces:
             raise ValueError("The document has no readable text.")
-        vectors, model_name = embed_document([content for _section, content in pieces], remote=remote)
+        vectors, model_name = embed_document([content for _section, content in pieces])
         chunks = [
             KnowledgeChunk(
                 id=uuid4(),
@@ -99,12 +104,12 @@ def answer_question(organization, question: str, document_ids=None) -> dict:
         titled = title_catalog_answer(organization, question, document_ids)
         if titled:
             return titled
-    vector, model_name = embed_query(question)
+    try:
+        vector, model_name = embed_query(question)
+    except KnowledgeAIError as exc:
+        logger.warning("Knowledge search could not embed the question: %s", exc)
+        raise SearchUnavailable() from exc
     matches = ranked_chunks(organization, question, vector, model_name, document_ids)
-    if not matches and model_name != LOCAL_EMBEDDING_MODEL:
-        vector = embed_text(question)
-        model_name = LOCAL_EMBEDDING_MODEL
-        matches = ranked_chunks(organization, question, vector, model_name, document_ids)
     hints = detect_sections(question)
     if hints and len(hints) <= 3 and not is_complex_question(question):
         direct = direct_sections_answer(
@@ -194,24 +199,16 @@ def prepare_image_document(
     return document
 
 
-def embed_document(pieces: list[str], *, remote: bool) -> tuple[list[list[float]], str]:
-    if remote:
-        try:
-            vectors, model_name = request_embeddings(pieces)
-            _validate_vectors(vectors, len(pieces))
-            return vectors, model_name
-        except KnowledgeAIError as exc:
-            logger.warning("Falling back to local embeddings: %s", exc)
-    return [embed_text(piece) for piece in pieces], LOCAL_EMBEDDING_MODEL
+def embed_document(pieces: list[str]) -> tuple[list[list[float]], str]:
+    vectors, model_name = request_embeddings(pieces, "document")
+    _validate_vectors(vectors, len(pieces))
+    return vectors, model_name
 
 
 def embed_query(question: str) -> tuple[list[float], str]:
-    try:
-        vectors, model_name = request_embeddings([question])
-        _validate_vectors(vectors, 1)
-        return vectors[0], model_name
-    except KnowledgeAIError:
-        return embed_text(question), LOCAL_EMBEDDING_MODEL
+    vectors, model_name = request_embeddings([question], "query")
+    _validate_vectors(vectors, 1)
+    return vectors[0], model_name
 
 
 def context_sources(matches) -> list[dict]:

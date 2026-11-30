@@ -12,7 +12,7 @@ from accounts.permissions import ROLE_RANK
 from audit.models import ActivityLog
 from audit.services import record_activity
 from customers.models import Customer
-from knowledge.services import answer_question
+from knowledge.services import SearchUnavailable, answer_question
 from organizations.models import ANALYSIS_MODELS, Membership
 from tickets.models import Ticket
 from tickets.serializers import CommentSerializer, TicketSerializer
@@ -280,7 +280,10 @@ def _search_knowledge(organization, arguments: dict) -> str:
     question = str(arguments.get("question") or arguments.get("query") or "").strip()
     if len(question) < 3:
         return "Ask a complete knowledge question."
-    answer = answer_question(organization, question)
+    try:
+        answer = answer_question(organization, question)
+    except SearchUnavailable:
+        return "Knowledge search is unavailable right now because the embedding service did not respond."
     sources = ", ".join(source["title"] for source in answer["sources"]) or "no matching source"
     return f"{answer['answer']} Source: {sources}."
 

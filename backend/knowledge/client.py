@@ -35,8 +35,8 @@ def _post(path: str, payload: dict) -> dict:
     return body
 
 
-def request_embeddings(texts: list[str]) -> tuple[list[list[float]], str]:
-    body = _post("/v1/knowledge/embeddings", {"texts": texts})
+def request_embeddings(texts: list[str], task: str = "document") -> tuple[list[list[float]], str]:
+    body = _post("/v1/knowledge/embeddings", {"texts": texts, "task": task})
     embeddings = body.get("embeddings")
     model_name = str(body.get("model_name") or "")
     if not isinstance(embeddings, list) or not model_name:

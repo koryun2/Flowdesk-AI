@@ -1,5 +1,6 @@
 import json
 import logging
+import math
 from urllib import error, request
 
 from .config import Settings
@@ -29,13 +30,20 @@ def generate_text(system: str, user: str, settings: Settings) -> str:
     return text
 
 
-def embed_texts(texts: list[str], settings: Settings, dimensions: int) -> list[list[float]]:
+EMBEDDING_TASKS = {"document": "RETRIEVAL_DOCUMENT", "query": "RETRIEVAL_QUERY"}
+
+
+def embed_texts(
+    texts: list[str], settings: Settings, dimensions: int, task: str = "document"
+) -> list[list[float]]:
     model = settings.gemini_embedding_model
+    task_type = EMBEDDING_TASKS.get(task, EMBEDDING_TASKS["document"])
     body = {
         "requests": [
             {
                 "model": f"models/{model}",
                 "content": {"parts": [{"text": text}]},
+                "taskType": task_type,
                 "outputDimensionality": dimensions,
             }
             for text in texts
@@ -48,7 +56,15 @@ def embed_texts(texts: list[str], settings: Settings, dimensions: int) -> list[l
         not isinstance(vector, list) or len(vector) != dimensions for vector in vectors
     ):
         raise RuntimeError("The embedding model returned an unexpected vector.")
-    return vectors
+    return [_unit(vector) for vector in vectors]
+
+
+def _unit(vector: list[float]) -> list[float]:
+    # Gemini only returns unit-length vectors at 3072 dimensions; smaller sizes must be normalized.
+    norm = math.sqrt(sum(value * value for value in vector))
+    if norm == 0:
+        raise RuntimeError("The embedding model returned an empty vector.")
+    return [round(value / norm, 6) for value in vector]
 
 
 def _generate(system: str, user: str, settings: Settings, schema: dict | None) -> dict:

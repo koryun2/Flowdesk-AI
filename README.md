@@ -131,7 +131,9 @@ Relational data lives in PostgreSQL 17. Knowledge chunk embeddings are also stor
 
 With `GEMINI_API_KEY` set, analysis and planning call Gemini (`generateContent` with a JSON schema). Embeddings call `gemini-embedding-001` at 128 dimensions. The default chat model is `gemma-4-26b-a4b-it`. Admins can also select `gemini-3.6-flash`. Django sends that workspace choice for ticket analysis and for the agent planner. A stored value outside those two models is sent as `gemma-4-26b-a4b-it`.
 
-With an empty key, analysis uses keyword rules, embeddings use a deterministic hashed bag-of-tokens vector, answers are extractive, and the agent uses a rule planner (`flowdesk-local-agent`). If a Gemini plan or embedding call fails, those paths fall back to the local implementation. A plan waits 8 seconds before that fallback, so a slow model does not outlast Django’s 30 second wait. Ticket analysis does not fall back: a Gemini failure is stored as a failed analysis. A simple section lookup stays extractive even when a key is set, so that question does not spend a generation call.
+Embeddings need the key and have no local fallback. Each chunk is embedded with the `RETRIEVAL_DOCUMENT` task type and each question with `RETRIEVAL_QUERY`. Gemini returns unit-length vectors only at 3072 dimensions, so the AI service normalizes the 128-dimension vectors itself. Without a key, or when the call fails, indexing marks the source as failed with that reason, and a knowledge question returns a 503 (the agent tool says search is unavailable). A resume or CV title lookup needs no embedding and still works.
+
+With an empty key, analysis uses keyword rules, answers are extractive, and the agent uses a rule planner (`flowdesk-local-agent`). If a Gemini plan call fails, the planner falls back to the rule planner. A plan waits 8 seconds before that fallback, so a slow model does not outlast Django’s 30 second wait. Ticket analysis does not fall back: a Gemini failure is stored as a failed analysis. A simple section lookup stays extractive even when a key is set, so that question does not spend a generation call.
 
 ## 4. AI architecture
 
@@ -157,7 +159,7 @@ Document, file, or URL
         →  text extraction, private-URL rejection
         →  notes stay separate from that extracted text
         →  section split when the document has headings, otherwise size-based chunks
-        →  128-d embedding (Gemini or local)
+        →  128-d embedding (gemini-embedding-001)
         →  PostgreSQL + pgvector HNSW
         →  cosine candidates, plus any chunk in a named section
         →  hybrid rank (0.35 cosine, 0.65 lexical) and a 0.45 section boost
@@ -168,7 +170,7 @@ Document, file, or URL
         →  one citation per document
 ```
 
-The answer prompt asks for the final answer only. A reply that contains a draft, a constraint check, or a self-correction is discarded and replaced with the matching source sentences. Citations stay on the source list, beside the answer. Seeded documents can be indexed with the local embedding so the database can start before the AI service is listening.
+The answer prompt asks for the final answer only. A reply that contains a draft, a constraint check, or a self-correction is discarded and replaced with the matching source sentences. Citations stay on the source list, beside the answer. Seeding waits up to a minute for the AI service, because the demo sources need its embeddings. If it never answers, the sources stay unindexed and the next `seed_demo` run indexes them.
 
 ### Agent and tool-calling pipeline
 
@@ -256,7 +258,7 @@ Approval is the default, not a hard-coded law. The workspace flag exists so an a
 - Tool planning
 - RAG over retrieved chunks
 - Embeddings (`gemini-embedding-001`, 128 dimensions)
-- Local fallbacks for classification, embeddings, answers, and planning
+- Local fallbacks for classification, answers, and planning (embeddings have none)
 
 **Database**
 
@@ -315,7 +317,7 @@ Demo login: `koryun@flowdesk.ai` / `flowdesk`, workspace Flowdesk Labs.
 | FastAPI health | http://localhost:8001/health |
 | FastAPI reference | http://localhost:8001/docs |
 
-Leave `GEMINI_API_KEY` empty to stay on the local models. To use Gemini, set the key in `.env` and recreate the AI container:
+Knowledge indexing and search need `GEMINI_API_KEY`. Leave it empty only to run ticket analysis and the agent on the local models. To use Gemini, set the key in `.env` and recreate the AI container:
 
 ```bash
 docker compose up -d --no-deps --force-recreate ai-service
@@ -371,7 +373,7 @@ Copy `.env.example` to `.env`. Do not commit `.env` or a real API key.
 | `DJANGO_DEBUG` | Development default is true. Production forces false. |
 | `DJANGO_ALLOWED_HOSTS` | Host allowlist. Production rejects an empty list or `*`. |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Database. Development default password is `flowdesk`. Production requires `POSTGRES_PASSWORD`. |
-| `GEMINI_API_KEY` | Optional. Empty keeps the local models. |
+| `GEMINI_API_KEY` | Required for embeddings (knowledge indexing and search). Empty keeps the local classifier and planner. |
 | `GEMINI_MODEL` | Default chat model inside the AI service. Default `gemma-4-26b-a4b-it`. Ticket analysis and the agent planner use the workspace model instead. |
 | `GEMINI_EMBEDDING_MODEL` | Default `gemini-embedding-001`. |
 | `WEB_ORIGIN` | Public origin for the production stack. Default `http://localhost:8080`. |

@@ -1,10 +1,7 @@
-import hashlib
-import math
 import re
 
 
 EMBEDDING_DIMENSIONS = 128
-LOCAL_EMBEDDING_MODEL = "flowdesk-local-embed"
 LOCAL_ANSWER_MODEL = "flowdesk-local"
 INSUFFICIENT_ANSWER = (
     "The knowledge base does not contain enough information to answer this question."
@@ -39,24 +36,6 @@ def tokenize(text: str) -> list[str]:
                 seen.add(extra)
                 expanded.append(extra)
     return expanded
-
-
-def embed_text(text: str) -> list[float]:
-    vector = [0.0] * EMBEDDING_DIMENSIONS
-    tokens = tokenize(text)
-    if not tokens:
-        vector[0] = 1.0
-        return vector
-    for token in tokens:
-        digest = hashlib.sha256(token.encode()).digest()
-        bucket = int.from_bytes(digest[:2], "big") % EMBEDDING_DIMENSIONS
-        sign = 1.0 if digest[2] % 2 == 0 else -1.0
-        vector[bucket] += sign
-    norm = math.sqrt(sum(value * value for value in vector))
-    if norm == 0:
-        vector[0] = 1.0
-        return vector
-    return [round(value / norm, 6) for value in vector]
 
 
 SECTION_KEYWORDS = {

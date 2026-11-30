@@ -28,7 +28,9 @@ Automatic analysis is off until an admin enables it. Anyone can still run Analyz
 
 A source can be pasted text, an upload, or a public `http`/`https` URL. Uploads accept `.txt`, `.md`, `.html`, `.csv`, `.json`, `.pdf`, `.docx`, and images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`), up to 8 MB. Private and loopback addresses are rejected. Django keeps the original file and, for documents, the extracted text. Images are stored with no extracted text and no chunks. A source can hold up to eight files. Adding a file does not copy that file’s text into the notes.
 
-The source opens read-only. **Edit** turns on the title and the notes. The notes are for hand edits. Saving them does not replace the stored file or its extracted text. A text-only source is the exception: its notes are the indexed body. **Summary** writes a two- or three-line summary when you ask. It does not run when the source opens. Clicking a file opens it in the app: PDFs use page navigation and zoom, images zoom, text, Markdown, JSON, and CSV are shown as content, and Word files are converted to HTML and sanitized before display. Other types show the file details. Every preview can download the original or open it. Those bytes are served from an authenticated endpoint. They are not a public media URL.
+Click the source title to open it. The dialog is read-only until **Edit**. **Edit** turns on the title and the notes. Saving asks for confirmation. Notes are for hand edits. Saving them does not replace the stored file or its extracted text. A text-only source is the exception: its notes are the indexed body. The notes editor has headings, bold, italic, and lists. While editing, **Ask AI to add notes** drafts markdown from the source for a request you type. It does not run on its own. **Summary** writes a two- or three-line summary when you ask. It does not run when the source opens.
+
+Click a file name to preview it in the app: PDFs use page navigation and zoom, images zoom, text, Markdown, JSON, and CSV are shown as content, and Word files are converted to HTML and sanitized before display. Other types show the file details. Every preview can download the original or open it. Those bytes are served from an authenticated endpoint. They are not a public media URL.
 
 An agent or admin can change the title from Edit. A title change does not reindex the text. Viewers can open the source and the files. They cannot edit, add files, or delete.
 
@@ -36,7 +38,7 @@ A document with at least two headings, such as `EDUCATION` or `WORK EXPERIENCE`,
 
 PostgreSQL keeps the same vector in a `pgvector` column with an HNSW index (`vector_cosine_ops`). A question is embedded, the nearest chunks for that workspace and embedding model are loaded (up to 30), then re-ranked in Django: `0.35` cosine similarity and `0.65` lexical overlap. A section named in the question gets an extra `0.45` and is included even when it was outside the nearest 30. Chunks below `0.15` are dropped. The rank keeps the best chunk for each document and section, then the top three.
 
-A direct question about one section is answered from that section’s text. Gemini is not called. A question that compares sections, or asks how or why, sends those top chunks to the model. A resume or CV question that does not name a section is answered from matching titles before any chunk search, so a request such as “all resumes” is not lost on a word that also appears in another document. Either way the response lists each document once, with its title, excerpt, and relevance. If nothing is relevant enough, the answer is: “The knowledge base does not contain enough information to answer this question.”
+A direct question about one section is answered from that section’s text. Gemini is not called. A question that compares sections, or asks how or why, sends those top chunks to the model. A resume or CV question that does not name a section is answered from matching titles before any chunk search, so a request such as “all resumes” is not lost on a word that also appears in another document. Either way the response lists each document once, with its title, excerpt, and relevance. Brace markers left in Word extracts, such as `{Download the Gold Bet App on iOS}`, are stripped from the answer and the excerpts. If nothing is relevant enough, the answer is: “The knowledge base does not contain enough information to answer this question.”
 
 Indexed text is the extracted document, the notes when they differ, and text extracted from extra files. The preview shows the original file. It does not show that index text in its place.
 
@@ -63,9 +65,11 @@ A ticket can hold up to eight images under the description, on the ticket page a
 
 Unknown tools are ignored. At most four calls run per turn. When a tool returns data, Django writes the reply from that data, including ticket links such as `[FD-1284](/tickets/<uuid>)`. The model does not invent the ticket id.
 
-After the model returns a plan, a short set of rules replaces a few common mistakes. A CV, resume, or other document is searched in the knowledge base. A ticket count such as “how many open tickets” uses `search_tickets` with a status and an empty query, so the word “open” is not treated as a search term. Words that only mean “ticket” or “open” are dropped from other searches. A named customer lookup uses that name and does not list the whole roster.
+After the model returns a plan, a short set of rules replaces a few common mistakes. A CV, resume, guide, product FAQ, or a short product question (a product name plus a topic, such as payment methods) is searched in the knowledge base. The user does not have to say “knowledge” or “docs”. Weather, jokes, poems, and coding homework stay out of scope and get a short explanation of what the agent can do. A ticket count such as “how many open tickets” uses `search_tickets` with a status and an empty query, so the word “open” is not treated as a search term. Words that only mean “ticket” or “open” are dropped from other searches. A named customer lookup uses that name and does not list the whole roster.
 
-The planner waits 8 seconds for Gemini. If that call fails or times out, the same rules run on the local planner (`flowdesk-local-agent`) and Django still receives the plan. Django waits up to 30 seconds for it. If the turn still fails, the thread shows an assistant message instead of leaving the question unanswered.
+The planner waits 8 seconds for Gemini. If that call fails or times out, the same rules run on the local planner (`flowdesk-local-agent`) and Django still receives the plan, including the knowledge-base route for product questions. Django waits up to 30 seconds for it. If the turn still fails, the thread shows an assistant message instead of leaving the question unanswered.
+
+The thread shows the spoken reply. Completed tool cards are hidden, so a knowledge search does not dump `search_knowledge_base` JSON under the answer. A write that needs approval still shows Approve and Cancel.
 
 Conversations are stored per user and workspace. On a follow-up, the planner receives the last eight messages from that conversation, capped at 4,000 characters. A reply that is only a ticket key, such as `FD-1284`, is stitched onto the previous unfinished update or comment. The workspace model setting is sent with the plan, so the same choice covers ticket analysis and the agent.
 
@@ -167,6 +171,7 @@ Document, file, or URL
         →  a resume or CV catalog question: match titles first
         →  one section: return that text
         →  a comparison or a how/why question: Gemini, then discard a draft
+        →  strip Word brace markers from the answer
         →  one citation per document
 ```
 
@@ -179,7 +184,7 @@ User message
         →  Django  (length check, workspace, role)
         →  FastAPI  POST /v1/agent/plan
         →  Gemini, or the local planner if that call fails within 8 seconds
-        →  revise the plan (document, ticket count, customer name, filler words)
+        →  revise the plan (product or document question, ticket count, customer name, filler words)
         →  tool name + arguments, limited to the six tools
         →  Django executes reads immediately
         →  Django validates writes
@@ -222,10 +227,11 @@ Approval is the default, not a hard-coded law. The workspace flag exists so an a
 
 - Split inference from authority: FastAPI returns structured results, Django persists them.
 - Ticket analysis uses a JSON schema and Pydantic models, with a local classifier when no API key is set.
-- Knowledge ingestion covers text, HTML, CSV, JSON, PDF, Word, images, and public URLs. Original files stay private and are previewed in the app. Extracted text is what gets chunked. A title rename does not reindex. A checksum rejects the same content twice.
-- Retrieval uses pgvector HNSW for candidates, a hybrid cosine plus lexical rank, and a section match. A single-section question is answered from that section. Each document is cited once.
+- Knowledge ingestion covers text, HTML, CSV, JSON, PDF, Word, images, and public URLs. Original files stay private and are previewed in the app. Notes stay separate from extracted text. A title rename does not reindex. A checksum rejects the same content twice.
+- Embeddings are `gemini-embedding-001` only (128 dimensions, `RETRIEVAL_DOCUMENT` / `RETRIEVAL_QUERY`). There is no local hashed vector. Indexing and search fail clearly when the key is missing.
+- Retrieval uses pgvector HNSW for candidates, a hybrid cosine plus lexical rank, and a section match. A single-section question is answered from that section. Each document is cited once. Brace markers from Word extracts are stripped from answers.
 - Redis is the job queue. Indexing a source and analyzing a ticket are pushed with `LPUSH` and finished by a worker, so those calls do not block the request.
-- The agent planner is constrained to six tools. Document lookups, ticket counts, and named customers are corrected after the model replies. A failed Gemini plan falls back within 8 seconds, and Django writes the reply from the tool result.
+- The agent planner is constrained to six tools. Product questions, document lookups, ticket counts, and named customers are corrected after the model replies. A failed Gemini plan falls back within 8 seconds, and Django writes the reply from the tool result. The thread shows that reply, not a completed tool dump.
 - Writes go through a pending `AgentAction`, the existing serializers, and an activity log.
 - Organizations isolate data. Roles gate reads, writes, deletes, workspace rename, and AI settings. JWTs rotate.
 - Profile, password, and workspace name persist. Ticket, reply, analysis, and knowledge events become notifications. The sidebar counts this month’s agent actions.
@@ -339,9 +345,11 @@ unset POSTGRES_PASSWORD DJANGO_SECRET_KEY
 A short walkthrough once you are signed in:
 
 1. Open ticket FD-1284 and read the stored category, summary, and sentiment.
-2. On Knowledge, ask how a customer should export a dataset over 50,000 rows and check the cited source.
-3. On Agent, ask `Find unresolved export bugs`.
-4. Ask for a ticket change, then Cancel. Nothing is written until Approve.
+2. On Knowledge, click a source title, then Edit. Notes stay off the stored file. Click a file name to preview it.
+3. Ask how a customer should export a dataset over 50,000 rows and check the cited source.
+4. On Agent, ask `Find unresolved export bugs`.
+5. Ask a product or document question, such as how exports over 50,000 rows work. The reply is the answer, not a tool dump.
+6. Ask for a ticket change, then Cancel. Nothing is written until Approve.
 
 ### Production
 
@@ -423,10 +431,12 @@ Where the blueprint and the code disagree, the code is the source of truth. In p
 - Workspace auth, registration, and role-based access
 - Customers, tickets, comments, tags, and ticket search
 - Optional ticket analysis and a manual analyze action
-- Knowledge ingestion, section-aware retrieval, title lookup for resumes and CVs, source notes, on-demand summaries, and one citation per document
-- Private file storage and an in-app preview for PDF, images, text, and Word, plus ticket screenshots under the description
+- Knowledge ingestion, source notes, extra files, on-demand summaries, and an in-app preview for PDF, images, text, and Word
+- Gemini embeddings (`gemini-embedding-001`) with no local fallback, section-aware retrieval, title lookup for resumes and CVs, and one citation per document
+- Private file storage and ticket screenshots under the description
 - Redis queue for source indexing and ticket analysis, with a worker in Compose
-- Agent planning, with document, ticket-count, and customer corrections, immediate reads, approval-gated writes, and saved conversations
+- Agent planning, with product-question, document, ticket-count, and customer corrections, immediate reads, approval-gated writes, and saved conversations
+- Agent thread shows the spoken reply; completed tool cards stay hidden; Approve and Cancel still show for writes
 - Workspace AI settings for analysis, approval, and the analysis model
 - Development and production Compose stacks, health checks, and CI
 

@@ -33,6 +33,7 @@ from .local_ai import (
     section_answer,
     specific_tokens,
     tokenize,
+    visible_text,
 )
 from .models import KnowledgeChunk, KnowledgeDocument, KnowledgeFile
 from .vectors import nearest_chunk_ids, write_vectors
@@ -103,7 +104,7 @@ def answer_question(organization, question: str, document_ids=None) -> dict:
     if not detect_sections(question) and any(token in _TITLE_ALIASES for token in tokenize(question)):
         titled = title_catalog_answer(organization, question, document_ids)
         if titled:
-            return titled
+            return _visible_answer(titled)
     try:
         vector, model_name = embed_query(question)
     except KnowledgeAIError as exc:
@@ -116,25 +117,27 @@ def answer_question(organization, question: str, document_ids=None) -> dict:
             organization, question, hints, vector, model_name, document_ids
         )
         if direct:
-            return direct
+            return _visible_answer(direct)
     contexts = context_sources(matches)
     sources = cited_sources(matches)
     if not sources:
         titled = title_catalog_answer(organization, question, document_ids)
         if titled:
-            return titled
-        return {
-            "answer": INSUFFICIENT_ANSWER,
-            "sources": [],
-            "model_name": LOCAL_ANSWER_MODEL,
-        }
+            return _visible_answer(titled)
+        return _visible_answer(
+            {
+                "answer": INSUFFICIENT_ANSWER,
+                "sources": [],
+                "model_name": LOCAL_ANSWER_MODEL,
+            }
+        )
     try:
         answer, answer_model = request_answer(question, contexts)
     except KnowledgeAIError:
         answer, answer_model = answer_from_sources(question, contexts), LOCAL_ANSWER_MODEL
     if leaks_draft(answer):
         answer = answer_from_sources(question, contexts)
-    return {"answer": answer, "sources": sources, "model_name": answer_model}
+    return _visible_answer({"answer": answer, "sources": sources, "model_name": answer_model})
 
 
 def prepare_document(organization, title: str, source_type: str, content: str, **fields) -> KnowledgeDocument:
@@ -216,7 +219,7 @@ def context_sources(matches) -> list[dict]:
         {
             "document_id": str(chunk.document_id),
             "title": chunk.document.title,
-            "excerpt": chunk.content[:500],
+            "excerpt": visible_text(chunk.content[:500]),
             "relevance": score,
         }
         for score, chunk in matches
@@ -326,7 +329,7 @@ def direct_section_answer(
             {
                 "document_id": str(document.id),
                 "title": document.title,
-                "excerpt": parts[0].content[:500],
+                "excerpt": visible_text(parts[0].content[:500]),
                 "relevance": min(1.0, round(score + SECTION_BOOST, 4)),
             }
         ],
@@ -390,7 +393,7 @@ def title_catalog_answer(organization, question: str, document_ids=None):
     sources = []
     excerpts = []
     for document in shown:
-        excerpt = (document.content or "").strip()[:500]
+        excerpt = visible_text((document.content or "")[:500])
         excerpts.append(f"{document.title}\n{excerpt}".strip())
         sources.append(
             {
@@ -724,6 +727,13 @@ def fetch_url_text(url: str) -> str:
     return text
 
 
+def _visible_answer(payload: dict) -> dict:
+    payload["answer"] = visible_text(str(payload.get("answer") or ""))
+    for source in payload.get("sources") or []:
+        source["excerpt"] = visible_text(str(source.get("excerpt") or ""))
+    return payload
+
+
 def _validate_vectors(vectors, expected: int) -> None:
     if len(vectors) != expected or any(
         not isinstance(vector, list) or len(vector) != EMBEDDING_DIMENSIONS for vector in vectors
@@ -848,7 +858,7 @@ def _docx_text(data: bytes) -> str:
         raise serializers.ValidationError({"file": "Word import is unavailable."}) from exc
     try:
         document = Document(BytesIO(data))
-        return "\n".join(paragraph.text for paragraph in document.paragraphs)
+        return visible_text("\n".join(paragraph.text for paragraph in document.paragraphs))
     except Exception as exc:
         raise serializers.ValidationError({"file": "The Word document could not be read."}) from exc
 

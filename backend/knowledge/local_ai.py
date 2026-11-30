@@ -25,6 +25,15 @@ EXPANSIONS = {
 }
 
 
+_BRACE_MARKERS = re.compile(r"\{[^{}\n]{0,160}\}")
+
+
+def visible_text(text: str) -> str:
+    cleaned = _BRACE_MARKERS.sub(" ", text or "")
+    cleaned = re.sub(r"\{[^{}\n]{0,160}$", " ", cleaned)
+    return re.sub(r" +", " ", cleaned).strip()
+
+
 def tokenize(text: str) -> list[str]:
     cleaned = re.sub(r"(?<=\d),(?=\d)", "", text.lower())
     tokens = [token for token in re.findall(r"[a-z0-9]+", cleaned) if len(token) >= 2]
@@ -160,7 +169,7 @@ def section_answer(contents: list[str]) -> str:
         lines = content.splitlines()
         if lines and heading_text(lines[0]):
             lines = lines[1:]
-        body = " ".join(line.strip() for line in lines if line.strip())
+        body = visible_text(" ".join(line.strip() for line in lines if line.strip()))
         if body:
             bodies.append(body)
     return " ".join(bodies)[:2000]
@@ -215,7 +224,7 @@ def answer_from_sources(question: str, sources: list[dict]) -> str:
     if not sources or sources[0].get("relevance", 0) < 0.15:
         return INSUFFICIENT_ANSWER
     question_tokens = set(tokenize(question))
-    excerpt = str(sources[0].get("excerpt", "")).strip()
+    excerpt = visible_text(str(sources[0].get("excerpt", "")))
     sentences = [
         sentence.strip()
         for sentence in re.split(r"(?<=[.!?])\s+", excerpt)

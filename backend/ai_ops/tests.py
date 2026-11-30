@@ -250,6 +250,34 @@ class AgentApiTests(APITestCase):
         self.assertIn("Export limits", response.data["content"])
         self.assertEqual(response.data["tool_calls"][0]["name"], "search_knowledge_base")
 
+    def test_knowledge_replies_drop_brace_markers(self):
+        with (
+            self._plan(
+                [
+                    {
+                        "name": "search_knowledge_base",
+                        "arguments": {"question": "does goldbet have an ios app?"},
+                    }
+                ]
+            ),
+            patch(
+                "ai_ops.agent_service.answer_question",
+                return_value={
+                    "answer": "{Download the Gold Bet App on iOS} GoldBet PWA: Add to Home Screen.",
+                    "sources": [{"title": "Gold Bet App Ghana"}],
+                },
+            ),
+        ):
+            response = self.client.post(
+                reverse("agent-turn"),
+                {"message": "does goldbet have an ios app?"},
+                format="json",
+            )
+
+        self.assertNotIn("{", response.data["content"])
+        self.assertIn("GoldBet PWA", response.data["content"])
+        self.assertIn("Gold Bet App Ghana", response.data["content"])
+
     def test_phrase_search_still_finds_the_keyword(self):
         with self._plan(
             [{"name": "search_tickets", "arguments": {"query": "export bugs", "status": "open"}}]

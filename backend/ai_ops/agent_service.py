@@ -12,6 +12,7 @@ from accounts.permissions import ROLE_RANK
 from audit.models import ActivityLog
 from audit.services import record_activity
 from customers.models import Customer
+from knowledge.local_ai import visible_text
 from knowledge.services import SearchUnavailable, answer_question
 from organizations.models import ANALYSIS_MODELS, Membership
 from tickets.models import Ticket
@@ -285,7 +286,7 @@ def _search_knowledge(organization, arguments: dict) -> str:
     except SearchUnavailable:
         return "Knowledge search is unavailable right now because the embedding service did not respond."
     sources = ", ".join(source["title"] for source in answer["sources"]) or "no matching source"
-    return f"{answer['answer']} Source: {sources}."
+    return visible_text(f"{answer['answer']} Source: {sources}.")
 
 
 def _validated_write(name: str, arguments: dict, membership) -> dict:
@@ -559,7 +560,7 @@ def _spoken_reply(message: str, fallback: str, tool_calls: list[dict], model: st
         spoken = request_reply(message, results, model)
     except AgentAIError:
         return factual
-    return _accept_spoken_reply(spoken, factual, results)
+    return visible_text(_accept_spoken_reply(spoken, factual, results))
 
 
 def _accept_spoken_reply(spoken: str, factual: str, results: list[str]) -> str:

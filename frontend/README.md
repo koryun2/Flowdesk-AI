@@ -18,9 +18,9 @@ The production image builds the same app and nginx proxies `/api`, `/admin`, and
 - `/` — operations dashboard
 - `/tickets` and `/tickets/:id` — ticket queue and details
 - `/customers` and `/customers/:id` — customer directory and profiles
-- `/knowledge` — document management and source-cited answers
-- `/agent` — controlled AI tool console
-- `/settings` — profile, workspace, AI, integrations, and security
+- `/knowledge` — sources, notes, in-app file preview, and source-cited answers
+- `/agent` — operations agent; reads run immediately; writes wait for approval
+- `/settings` — profile, workspace, and AI
 - `/login` and `/register` — authentication entry points
 
 ## Quality checks

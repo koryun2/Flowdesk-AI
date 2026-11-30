@@ -2,10 +2,19 @@ import { Fragment, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 const ticketLink = /\[(FD-\d+)\]\((\/tickets\/[0-9a-fA-F-]{36})\)/
+const braceMarker = /\{[^{}\n]{0,160}\}/g
+
+function visibleText(text: string) {
+  return text
+    .replace(braceMarker, ' ')
+    .replace(/\{[^{}\n]{0,160}$/g, ' ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/^\s+|\s+$/g, '')
+}
 
 export function TicketText({ text }: { text: string }) {
-  const parts = text.split(ticketLink)
-  if (parts.length === 1) return text
+  const parts = visibleText(text).split(ticketLink)
+  if (parts.length === 1) return parts[0] || text
   const nodes: ReactNode[] = []
   for (let index = 0; index < parts.length; ) {
     const plain = parts[index]

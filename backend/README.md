@@ -10,6 +10,7 @@ User ──< Membership >── Organization
                            │                  ├──< TicketTag >── Tag
                            │                  └──< AIAnalysis
                            ├──< KnowledgeDocument ──< KnowledgeChunk
+                           │                  └──< KnowledgeFile
                            └──< ActivityLog
 ```
 
@@ -24,9 +25,11 @@ User ──< Membership >── Organization
   enforced at the API boundary.
 - Activity logs are read-only in Django admin.
 
-Knowledge documents are split into chunks. Each chunk stores a 128-dimension
-embedding from `gemini-embedding-001`. PostgreSQL also keeps that vector in a pgvector column so retrieval
-can use cosine distance. SQLite tests rank the same embeddings in process.
+Knowledge documents store notes, a summary, and extra files separately from the
+extracted body. They are split into chunks. Each chunk stores a 128-dimension
+embedding from `gemini-embedding-001`. There is no local hashed vector.
+PostgreSQL also keeps that vector in a pgvector column so retrieval can use
+cosine distance. SQLite tests rank the same embeddings in process.
 
 ## Authentication
 

@@ -94,6 +94,31 @@ class KnowledgeApiTests(APITestCase):
         self.assertEqual(answer.data["sources"][0]["title"], "Export limits and large dataset guide")
         self.assertGreater(answer.data["sources"][0]["relevance"], 0.15)
 
+    def test_brace_markers_are_removed_from_answers(self):
+        created = self.client.post(
+            reverse("document-list"),
+            {
+                "title": "Gold Bet iOS",
+                "source_type": "text",
+                "content": (
+                    "{Download the Gold Bet App on iOS} GoldBet PWA: Add to Home Screen. "
+                    "A progressive web app is a site saved to your phone that opens without browser tabs."
+                ),
+            },
+            format="json",
+        )
+        answer = self.client.post(
+            reverse("document-ask"),
+            {"question": "Does GoldBet have an iOS app?"},
+            format="json",
+        )
+
+        self.assertEqual(created.data["status"], "ready")
+        self.assertNotIn("{", answer.data["answer"])
+        self.assertNotIn("}", answer.data["answer"])
+        self.assertIn("GoldBet PWA", answer.data["answer"])
+        self.assertNotIn("{", answer.data["sources"][0]["excerpt"])
+
     def test_chunks_from_one_document_are_cited_once(self):
         paragraph = (
             "Koryun Hayryan builds TypeScript interfaces for the support workspace "

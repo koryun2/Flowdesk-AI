@@ -17,10 +17,16 @@ CAPABILITY_REPLY = (
 )
 _WORKSPACE = re.compile(
     r"\b(tickets?|customers?|knowledge|documents?|docs|documentation|cv|resumes?|sources?|"
-    r"guides?|invoices?|billing|exports?|flowdesk|comments?)\b|FD-\d+",
+    r"guides?|invoices?|billing|payments?|deposits?|withdrawals?|login|exports?|flowdesk|"
+    r"comments?)\b|FD-\d+",
     re.I,
 )
 _FOLLOWUP = re.compile(r"\b(that|those|them|this|these|it|he|she|his|her|their|same|again|ones)\b", re.I)
+_OUT_OF_SCOPE = re.compile(
+    r"(?i)\b(weather|forecast|jokes?|poems?|riddles?|recipes?|trivia|leetcode|homework)\b|"
+    r"write (?:a |me )?(?:poem|joke|story|song|rap)|"
+    r"\b(?:python|javascript|typescript|java|golang) (?:code|function|script|program)\b",
+)
 SCOPE_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -234,6 +240,8 @@ def _allows_workspace(message: str, prior: str, settings: Settings) -> bool:
     text = message.lower()
     if _asks_capabilities(text) and not _WORKSPACE.search(message):
         return False
+    if _OUT_OF_SCOPE.search(message) and not _WORKSPACE.search(message):
+        return False
     if _WORKSPACE.search(message) or _is_create(text) or _is_update(text) or _is_comment(text):
         return True
     if _wants_customer_roster(text, prior.lower()):
@@ -242,8 +250,10 @@ def _allows_workspace(message: str, prior: str, settings: Settings) -> bool:
         _FOLLOWUP.search(message) or re.search(r"\b(update|change|edit)\b", text)
     ):
         return True
+    if _is_knowledge(text):
+        return True
     if not settings.gemini_api_key:
-        return False
+        return True
     user_text = message
     if prior.strip():
         user_text = f"Recent conversation:\n{prior.strip()}\n\nNew request:\n{message}"
@@ -252,18 +262,22 @@ def _allows_workspace(message: str, prior: str, settings: Settings) -> bool:
         content = generate_json(
             (
                 "Decide if a request belongs in a support workspace. "
-                "In scope: tickets, customers, knowledge documents, resumes, and follow-ups to that work. "
-                "Out of scope: general knowledge, weather, jokes, coding help, personal advice, and anything else. "
-                "Set in_scope to false when the request is outside the workspace."
+                "In scope: tickets, customers, knowledge documents, resumes, product FAQs, "
+                "payments, login, and follow-ups to that work. "
+                "A short question about a product or a document is in scope even if it does not "
+                "say ticket, customer, or knowledge. "
+                "Out of scope: weather, jokes, poems, coding help, personal advice, and trivia "
+                "unrelated to this workspace. "
+                "Set in_scope to false only when the request is outside the workspace."
             ),
             user_text,
             SCOPE_SCHEMA,
             scoped,
         )
     except RuntimeError:
-        logger.warning("Scope check failed. Treating the request as outside the workspace.")
-        return False
-    return content.get("in_scope") is True
+        logger.warning("Scope check failed. Treating the request as a knowledge question.")
+        return True
+    return content.get("in_scope") is not False
 
 
 def _asks_capabilities(text: str) -> bool:
@@ -328,7 +342,9 @@ def plan_with_gemini(message: str, settings: Settings, prior: str = "") -> dict:
                 "For how many tickets, set status and leave query empty. Open tickets use status open, not the word open as a query. "
                 "Use get_customer with scope all to count or list customers. "
                 "Use get_customer with health at_risk for at-risk customers, or query for one named customer. "
-                "Use search_knowledge_base for a CV, resume, guide, or other document. "
+                "Use search_knowledge_base for a CV, resume, guide, product FAQ, payment methods, "
+                "login help, or any other document topic. "
+                "A short phrase such as a product name plus a topic is a knowledge question. "
                 "Do not use get_customer for a CV or resume. "
                 "Use create_ticket, update_ticket, and add_ticket_comment only when the user asks to change data. "
                 "Leave unused argument strings empty, is_internal false, and created_within_days 0. "
@@ -380,12 +396,6 @@ ROSTER_FOLLOWUPS = {"all", "everyone", "all of them", "list them", "show all", "
 
 def _revise_plan(message: str, prior: str, plan: dict) -> dict:
     text = message.lower().strip()
-    if _wants_document(text) and not (_is_create(text) or _is_update(text) or _is_comment(text)):
-        plan["tool_calls"] = [
-            {"name": "search_knowledge_base", "arguments": {"question": message.strip()}}
-        ]
-        plan["reply"] = ""
-        return plan
     if _wants_ticket_count(text):
         plan["tool_calls"] = [{"name": "search_tickets", "arguments": _ticket_count_args(text)}]
         plan["reply"] = ""
@@ -394,6 +404,13 @@ def _revise_plan(message: str, prior: str, plan: dict) -> dict:
         plan["tool_calls"] = [{"name": "get_customer", "arguments": {"scope": "all"}}]
         plan["reply"] = ""
         return plan
+    if _is_knowledge(text) and not (_is_create(text) or _is_update(text) or _is_comment(text)):
+        if _wants_document(text) or _is_product_question(text) or not plan.get("tool_calls"):
+            plan["tool_calls"] = [
+                {"name": "search_knowledge_base", "arguments": {"question": message.strip()}}
+            ]
+            plan["reply"] = ""
+            return plan
     revised = []
     for call in plan.get("tool_calls") or []:
         if call.get("name") != "search_tickets":
@@ -593,5 +610,23 @@ def _wants_document(text: str) -> bool:
     return any(word in text for word in ("knowledge base", "guide"))
 
 
+def _is_product_question(text: str) -> bool:
+    if text in ROSTER_FOLLOWUPS:
+        return False
+    if _is_create(text) or _is_update(text) or _is_comment(text):
+        return False
+    if _wants_ticket_count(text) or _wants_customer_roster(text):
+        return False
+    if _is_ticket_search(text) or _is_customer_lookup(text):
+        return False
+    return bool(re.search(r"[a-z]{3,}", text))
+
+
 def _is_knowledge(text: str) -> bool:
-    return _wants_document(text) or "how " in text or "doc" in text or "knowledge" in text
+    return (
+        _wants_document(text)
+        or _is_product_question(text)
+        or "how " in text
+        or "doc" in text
+        or "knowledge" in text
+    )

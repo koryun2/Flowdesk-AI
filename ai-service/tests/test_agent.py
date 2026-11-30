@@ -228,7 +228,7 @@ class LocalAgentPlannerTests(unittest.TestCase):
             "What is the weather in Paris?",
             Settings(_env_file=None, gemini_api_key=None),
         )
-        with patch("app.agent.generate_json", return_value={"in_scope": False}) as generate:
+        with patch("app.agent.generate_json") as generate:
             checked = plan_message(
                 "Write a poem about the ocean",
                 Settings(_env_file=None, gemini_api_key="test-key"),
@@ -238,7 +238,30 @@ class LocalAgentPlannerTests(unittest.TestCase):
         self.assertEqual(offline["reply"], CAPABILITY_REPLY)
         self.assertEqual(checked["tool_calls"], [])
         self.assertEqual(checked["reply"], CAPABILITY_REPLY)
-        self.assertEqual(generate.call_count, 1)
+        generate.assert_not_called()
+
+    def test_product_question_searches_the_knowledge_base(self):
+        expected = {
+            "name": "search_knowledge_base",
+            "arguments": {"question": "goldbet payment options"},
+        }
+        offline = plan_message(
+            "goldbet payment options",
+            Settings(_env_file=None, gemini_api_key=None),
+        )
+        with patch(
+            "app.agent.generate_json",
+            return_value={"tool_calls": [], "reply": "I can only help with tickets."},
+        ) as generate:
+            planned = plan_message(
+                "goldbet payment options",
+                Settings(_env_file=None, gemini_api_key="test-key"),
+            )
+
+        self.assertEqual(offline["tool_calls"], [expected])
+        self.assertEqual(planned["tool_calls"], [expected])
+        self.assertEqual(planned["reply"], "")
+        generate.assert_called()
 
     def test_capability_question_does_not_call_the_model(self):
         with patch("app.agent.generate_json") as generate:

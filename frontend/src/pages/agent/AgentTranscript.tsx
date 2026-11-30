@@ -90,16 +90,18 @@ export function AgentTranscript({
                   <TicketText text={message.content} />
                 </p>
               </AgentMessageBubble>
-              {message.toolCalls?.length ? (
+              {message.toolCalls?.some((tool) => tool.status === 'approval_required') ? (
                 <ToolCallList>
-                  {message.toolCalls.map((tool) => (
-                    <AgentToolCall
-                      decisionPending={decisionPending}
-                      key={tool.id}
-                      onDecide={onDecide}
-                      tool={tool}
-                    />
-                  ))}
+                  {message.toolCalls
+                    .filter((tool) => tool.status === 'approval_required')
+                    .map((tool) => (
+                      <AgentToolCall
+                        decisionPending={decisionPending}
+                        key={tool.id}
+                        onDecide={onDecide}
+                        tool={tool}
+                      />
+                    ))}
                 </ToolCallList>
               ) : null}
             </AgentMessageBody>
